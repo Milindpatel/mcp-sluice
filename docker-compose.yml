@@ -1,0 +1,10 @@
+services:
+  gateway:
+    build: .
+    ports: ["127.0.0.1:8700:8700"]
+    environment:
+      SLUICE_ADMIN_TOKEN: ${SLUICE_ADMIN_TOKEN:?copy .env.example to .env and set it}
+      SLUICE_AUDIT_KEY: ${SLUICE_AUDIT_KEY:-}
+    volumes: ["state:/data"]
+volumes:
+  state:

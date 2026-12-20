@@ -1,0 +1,33 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: { python: ["3.12", "3.13"] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ matrix.python }}", cache: pip }
+      - run: pip install -e ".[dev]" build
+      - run: ruff check . && ruff format --check .
+      - run: mypy
+      - run: sluice lint src/sluice/demo/support-desk.yaml
+      - run: pytest
+      - name: Attack benchmark must stay at zero breaches
+        run: sluice bench --gate
+      - run: sluice demo
+      - run: python -m build --wheel
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start with docker compose and wait until healthy
+        run: |
+          cp .env.example .env
+          sed -i "s/^SLUICE_ADMIN_TOKEN=.*/SLUICE_ADMIN_TOKEN=ci-only/" .env
+          docker compose up --build --detach --wait --wait-timeout 120
+          curl --fail --silent -H "Authorization: Bearer ci-only" localhost:8700/api/audit/verify

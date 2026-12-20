@@ -1,0 +1,55 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mcp-sluice"
+version = "0.1.0"
+description = "MCP gateway that contains prompt injection with information-flow control"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+authors = [{ name = "Milind Patel" }]
+dependencies = [
+  "mcp>=2.4,<3",
+  "pydantic>=2.12,<3",
+  "pyyaml>=6.0.2,<7",
+  "starlette>=1.0,<2",
+  "uvicorn>=0.40,<1",
+]
+
+[project.optional-dependencies]
+dev = [
+  "hypothesis>=6.150",
+  "mypy>=2.0,<3",
+  "pytest>=9,<10",
+  "pytest-asyncio>=1.3,<2",
+  "ruff>=0.17,<0.18",
+  "types-PyYAML",
+]
+
+[project.scripts]
+sluice = "sluice.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sluice"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "S", "ASYNC"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]
+
+[tool.mypy]
+strict = true
+files = ["src"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
