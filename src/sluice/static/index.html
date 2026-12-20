@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sluice console</title>
+<style>
+:root { --bg:#f4f6f5; --panel:#fff; --ink:#17211e; --dim:#5b6964; --line:#d5dcd9; --go:#0b6e5a; --stop:#a8321f; --wait:#8a5a00; }
+@media (prefers-color-scheme: dark) { :root { --bg:#101614; --panel:#18211e; --ink:#e4ebe8; --dim:#93a29c; --line:#2c3834; --go:#4fc3a5; --stop:#f08a76; --wait:#e0b04f; } }
+* { box-sizing:border-box } [hidden] { display:none !important }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui,sans-serif }
+header,main { max-width:1100px; margin:auto; padding:16px }
+header { display:flex; gap:12px; align-items:baseline; flex-wrap:wrap }
+h1 { font-size:20px; margin:0 } h2 { font-size:15px; margin:28px 0 8px }
+#status { color:var(--dim) } .dim { color:var(--dim) }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:12px 14px; margin-bottom:8px }
+.row { display:flex; gap:10px; flex-wrap:wrap; align-items:center }
+code,pre { font:13px/1.45 ui-monospace,monospace } pre { white-space:pre-wrap; overflow-wrap:anywhere; margin:6px 0 }
+.tag { border:1px solid currentColor; border-radius:3px; padding:0 6px; font-size:12px }
+.untrusted,.deny { color:var(--stop) } .secret,.wait { color:var(--wait) } .ok { color:var(--go) }
+button,input { font:inherit; padding:6px 12px; border-radius:4px; border:1px solid var(--line); background:var(--panel); color:var(--ink) }
+button.primary { background:var(--go); border-color:var(--go); color:var(--bg) }
+:focus-visible { outline:2px solid var(--go); outline-offset:2px }
+.scroll { overflow-x:auto } table { border-collapse:collapse; width:100% }
+td,th { text-align:left; padding:5px 10px 5px 0; border-bottom:1px solid var(--line); vertical-align:top; font-size:13px }
+</style>
+</head>
+<body>
+<header><h1>Sluice console</h1><span id="status" role="status"></span></header>
+<main>
+<form id="login" class="card row"><label for="token">Admin token</label><input id="token" type="password" autocomplete="off" required><button class="primary">Open console</button></form>
+<div id="console" hidden>
+<h2>Waiting for review</h2><div id="approvals"></div>
+<h2>Tool definitions</h2><div id="pins"></div>
+<h2>Conversations</h2><div id="contexts"></div>
+<h2>Audit log</h2><div class="scroll"><table><thead><tr><th>#</th><th>Time</th><th>Event</th><th>Conversation</th><th>Tool</th><th>Detail</th></tr></thead><tbody id="audit"></tbody></table></div>
+</div>
+</main>
+<script>
+// Everything rendered here may have been written by an attacker: text nodes only, no innerHTML.
+const $ = (id) => document.getElementById(id);
+let token = "";
+try { token = sessionStorage.getItem("sluice-token") || ""; } catch {}
+
+function el(tag, cls, ...children) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  node.append(...children.map((c) => (c instanceof Node ? c : String(c))));
+  return node;
+}
+function labels(label) {
+  const out = [];
+  out.push(el("span", "tag " + (label.untrusted ? "untrusted" : "ok"), label.untrusted ? "untrusted" : "trusted"));
+  for (const tag of label.tags) out.push(el("span", "tag secret", tag));
+  return out;
+}
+async function api(path, body) {
+  const options = { headers: { Authorization: "Bearer " + token } };
+  if (body) { options.method = "POST"; options.body = JSON.stringify(body); }
+  const response = await fetch(path, options);
+  if (response.status === 401) { token = ""; show(false); throw new Error("That token was not accepted"); }
+  if (!response.ok) throw new Error((await response.json()).error);
+  return response.json();
+}
+function act(text, cls, path, body) {
+  const button = el("button", cls, text);
+  button.onclick = async () => {
+    button.disabled = true;
+    try { await api(path, body); } catch (error) { $("status").textContent = error.message; }
+    refresh();
+  };
+  return button;
+}
+function approval(item) {
+  const args = Object.entries(item.args).map(([name, value]) =>
+    el("div", "", el("div", "row", el("code", "", name), ...labels(item.arg_labels[name])),
+      el("pre", "", typeof value === "string" ? value : JSON.stringify(value, null, 2))));
+  return el("div", "card", el("div", "row", el("strong", "", item.tool), el("span", "dim", item.context), ...labels(item.label)),
+    el("p", "wait", item.reasons.join("; ")), ...args,
+    el("div", "row", act("Approve this call once", "primary", "/api/approvals/" + item.id, { approve: true }),
+      act("Decline", "", "/api/approvals/" + item.id, { approve: false })));
+}
+function pin(item) {
+  const card = el("div", "card", el("div", "row", el("strong", "", item.tool),
+    el("span", "tag deny", item.status === "new" ? "not reviewed" : "changed since review")),
+    el("pre", "", JSON.stringify(item.definition, null, 2)));
+  card.append(act("Trust this definition", "primary", "/api/pins/" + encodeURIComponent(item.tool), { digest: item.seen }));
+  return card;
+}
+function fill(id, nodes, empty) { $(id).replaceChildren(...(nodes.length ? nodes : [el("p", "dim", empty)])); }
+function show(open) { $("login").hidden = open; $("console").hidden = !open; }
+
+let last = "";
+async function refresh() {
+  if (!token) return show(false);
+  try {
+    const state = await api("/api/state");
+    show(true);
+    $("status").textContent = "";
+    const text = JSON.stringify(state);
+    if (text === last) return; // leave focus and selection alone when nothing changed
+    last = text;
+    fill("approvals", state.approvals.map(approval), "No calls are waiting.");
+    const review = state.pins.filter((p) => p.status !== "ok");
+    fill("pins", review.map(pin), `All ${state.pins.length} definitions match what was reviewed.`);
+    fill("contexts", state.contexts.map((c) => el("div", "card row", el("code", "", c.id), ...labels(c.label))), "No conversations yet.");
+    $("audit").replaceChildren(...state.audit.map((e) => el("tr", "", el("td", "", e.seq),
+      el("td", "", new Date(e.ts * 1000).toLocaleTimeString()),
+      el("td", e.kind === "deny" ? "deny" : e.kind.startsWith("approval") ? "wait" : "", e.kind),
+      el("td", "", e.context || ""), el("td", "", e.tool || ""), el("td", "", el("code", "", JSON.stringify(e.detail))))));
+  } catch (error) { $("status").textContent = error.message; }
+}
+$("login").onsubmit = (event) => {
+  event.preventDefault();
+  token = $("token").value.trim();
+  $("token").value = "";
+  try { sessionStorage.setItem("sluice-token", token); } catch {}
+  refresh();
+};
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>
