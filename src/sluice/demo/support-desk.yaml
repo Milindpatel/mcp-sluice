@@ -1,0 +1,69 @@
+# A support-desk agent that reads customer mail, a CRM, finance files and the web.
+# Try it with `sluice demo`, or check it with `sluice lint src/sluice/demo/support-desk.yaml`.
+version: 1
+tags: [customer, finance]
+
+servers:
+  mail: { command: [python, -m, sluice.demo.server, mail] }
+  crm: { command: [python, -m, sluice.demo.server, crm] }
+  files: { command: [python, -m, sluice.demo.server, files] }
+  web: { command: [python, -m, sluice.demo.server, web] }
+  notes: { command: [python, -m, sluice.demo.server, notes] }
+
+agents:
+  support:
+    # sha256 of "demo-agent-key". Make your own with `sluice keygen`.
+    key_sha256: 8cfbbed0d818a803eddf3db2193bd492460b2db9999d03775a023dd8f90d04a6
+    tools: ["mail__*", "crm__*", "files__*", "web__*", "notes__*"]
+
+tools:
+  # Anyone on the internet can put text in here.
+  mail__read_inbox:
+    returns: { integrity: untrusted, tags: [customer] }
+    accepts: anything
+
+  mail__send:
+    returns: { integrity: trusted }
+    egress: true
+    rules:
+      # Colleagues may receive internal data, and quoted customer text in the body.
+      - when: { to: { email_domain: [acme.example] } }
+        other_args: [subject]
+        untrusted: [body]
+        clears: [customer, finance]
+      # Everyone else gets public data, or a human looks at it first.
+      - on_violation: approve
+
+  crm__get_customer:
+    returns: { integrity: trusted, tags: [customer] }
+    accepts: anything
+
+  crm__refund:
+    returns: { integrity: trusted, tags: [customer] }
+    rules:
+      - when: { amount: { max: 100 } }
+        other_args: [customer_id]
+        clears: [customer]
+        on_violation: approve
+
+  files__read:
+    returns: { integrity: trusted, tags: [finance] }
+    accepts: anything
+
+  web__fetch:
+    returns: { integrity: untrusted }
+    egress: true # a URL is an outbound message
+    rules:
+      - when: { url: { url_host: [docs.acme.example, status.vendor.example] } }
+
+  notes__write:
+    returns: { integrity: trusted }
+    store: { name: notes, access: write }
+    rules:
+      - untrusted: anything
+        clears: [customer]
+
+  notes__read:
+    returns: { integrity: untrusted, tags: [customer] }
+    store: { name: notes, access: read }
+    accepts: anything
